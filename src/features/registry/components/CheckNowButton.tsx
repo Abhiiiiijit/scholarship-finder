@@ -25,25 +25,64 @@ export function CheckNowButton({ schemeId, label }: { schemeId?: number; label: 
       }
     });
 
-  const compact = schemeId !== undefined;
+  const icon = (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className={pending ? "animate-spin" : ""}>
+      <path d="M21 12a9 9 0 1 1-2.64-6.36M21 4v5h-5" />
+    </svg>
+  );
+
+  // One scheme's card footer: the result sits just left of the button, short enough for a phone.
+  if (schemeId !== undefined)
+    return (
+      <div className="ml-auto flex items-center gap-3">
+        <span role="status" className="text-right text-[13px] leading-[18px]">
+          {failed && <span className="text-warn">Didn’t finish. Try again.</span>}
+          {result && (
+            <span className={shortLine(result).bad ? "text-warn" : "text-pass"} title={summaryLine(result)}>
+              {shortLine(result).text}
+            </span>
+          )}
+        </span>
+        <Button variant="secondary" onClick={run} disabled={pending} className="min-h-9! shrink-0 px-3 text-sm">
+          {icon}
+          {pending ? "Checking…" : label}
+        </Button>
+      </div>
+    );
+
   return (
-    <div className={`flex flex-col gap-2 ${compact ? "items-start" : ""}`}>
-      <Button variant={compact ? "secondary" : "primary"} onClick={run} disabled={pending} className={compact ? "min-h-9 px-3 text-sm" : ""}>
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className={pending ? "animate-spin" : ""}>
-          <path d="M21 12a9 9 0 1 1-2.64-6.36M21 4v5h-5" />
-        </svg>
+    <div className="flex flex-col gap-2">
+      <Button onClick={run} disabled={pending}>
+        {icon}
         {pending ? "Checking…" : label}
       </Button>
-      {!compact && pending && <p className="text-[13px] text-slate">Reading every official page. This can take a few minutes.</p>}
+      {pending && <p className="text-[13px] text-slate">Reading every official page. This can take a few minutes.</p>}
       {failed && <Alert tone="warning" title="The check did not finish. Try again in a minute." />}
-      {result && !compact && (
+      {result && (
         <Alert tone="success" title={`Read ${result.pagesRead} of ${result.pagesTotal} pages.`}>
           {summaryLine(result)}
         </Alert>
       )}
-      {result && compact && <span className="text-[13px] text-slate">{summaryLine(result)}</span>}
     </div>
   );
+}
+
+// "✓ Re-verified · rules v4": the card footer has room for a few words only.
+function shortLine(r: CheckResult): { text: string; bad: boolean } {
+  const unread = r.pagesRead < r.pagesTotal;
+  const bad = r.flagged > 0 || unread;
+  const what = r.flagged
+    ? "Quote gone"
+    : unread
+      ? `Read ${r.pagesRead} of ${r.pagesTotal} pages`
+      : r.deadlines
+        ? "Deadline moved"
+        : r.unflagged
+          ? "Quote back"
+          : r.refreshed
+            ? "Re-verified"
+            : "No changes";
+  return { text: `${bad ? "" : "✓ "}${what}${r.snapshotVersion ? ` · rules v${r.snapshotVersion}` : ""}`, bad };
 }
 
 function summaryLine(r: CheckResult): string {

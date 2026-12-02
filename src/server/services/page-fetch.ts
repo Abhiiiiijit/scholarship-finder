@@ -16,18 +16,29 @@ export function pageResult(text: string): PageResult {
   return { status: "ok", text, normalized, hash: createHash("sha256").update(normalized).digest("hex") };
 }
 
-export async function fetchPage(url: string, fetchImpl: typeof fetch = fetch, timeoutMs = 30_000): Promise<PageResult> {
-  let res: Response;
-  try {
-    res = await fetchImpl(url, {
-      redirect: "follow",
-      signal: AbortSignal.timeout(timeoutMs),
-      headers: { "user-agent": USER_AGENT, accept: "text/html,application/pdf;q=0.9,*/*;q=0.5" },
-    });
-  } catch (e) {
-    const timedOut = e instanceof Error && e.name === "TimeoutError";
-    return { status: "error", reason: timedOut ? "timed out" : "could not be reached" };
+// Government sites often time out or answer 502/503 for a minute: one retry, a few seconds later.
+const TRANSIENT = new Set([500, 502, 503, 504]);
+const RETRY_AFTER_MS = 5_000;
+
+export async function fetchPage(
+  url: string,
+  fetchImpl: typeof fetch = fetch,
+  timeoutMs = 30_000,
+  retryAfterMs = RETRY_AFTER_MS,
+): Promise<PageResult> {
+  let res: Response | undefined;
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    if (attempt > 1) await sleep(retryAfterMs);
+    try {
+      res = await request(url, fetchImpl, timeoutMs);
+    } catch (e) {
+      if (attempt === 2) return { status: "error", reason: networkReason(e) };
+      continue;
+    }
+    if (!TRANSIENT.has(res.status) || attempt === 2) break;
+    await res.body?.cancel();
   }
+  if (!res) return { status: "error", reason: "could not be reached" };
   if (BLOCKS_BOTS.has(res.status)) {
     await res.body?.cancel();
     return { status: "blocked", reason: `refuses automated reads (${res.status})` };
@@ -48,6 +59,28 @@ export async function fetchPage(url: string, fetchImpl: typeof fetch = fetch, ti
   } catch {
     return { status: "error", reason: isPdf ? "PDF could not be read" : "page could not be read" };
   }
+}
+
+function request(url: string, fetchImpl: typeof fetch, timeoutMs: number) {
+  return fetchImpl(url, {
+    redirect: "follow",
+    signal: AbortSignal.timeout(timeoutMs),
+    headers: { "user-agent": USER_AGENT, accept: "text/html,application/pdf;q=0.9,*/*;q=0.5" },
+  });
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+// Node's fetch hides the real cause under `cause.code`; the admin needs it to know what to do (A04).
+export function networkReason(e: unknown): string {
+  if (e instanceof Error && e.name === "TimeoutError") return "timed out";
+  const code = String((e as { cause?: { code?: unknown } })?.cause?.code ?? "");
+  if (code === "ENOTFOUND" || code === "EAI_AGAIN") return "could not be reached (site name not found)";
+  if (/CERT|SIGNATURE|SSL|TLS/.test(code)) return "could not be reached (security certificate problem)";
+  if (code === "ECONNREFUSED") return "could not be reached (connection refused)";
+  if (code === "ECONNRESET" || code === "UND_ERR_SOCKET") return "could not be reached (connection dropped)";
+  if (code === "ETIMEDOUT" || code === "UND_ERR_CONNECT_TIMEOUT") return "timed out";
+  return "could not be reached";
 }
 
 async function pdfText(bytes: Uint8Array): Promise<string> {

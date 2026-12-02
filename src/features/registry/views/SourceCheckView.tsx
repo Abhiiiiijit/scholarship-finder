@@ -4,6 +4,7 @@ import type { recentRuns, sourceStatus } from "@/server/repositories/source-repo
 import type { WatchSummary } from "@/server/services/source-watch";
 import { CheckNowButton } from "@/features/registry/components/CheckNowButton";
 import { fieldLabel } from "@/features/registry/lib/options";
+import { daysUntilHidden, sourceAdvice } from "@/features/registry/lib/source-advice";
 
 type Status = Awaited<ReturnType<typeof sourceStatus>>[number];
 type Run = Awaited<ReturnType<typeof recentRuns>>[number];
@@ -133,60 +134,88 @@ export function SourceCheckView({ schemes, runs }: { schemes: Status[]; runs: Ru
           const found = s.rules.filter((r) => r.quoteFoundAt && !r.quoteMissingSince).length;
           const problems = s.sources.filter((x) => x.lastStatus && x.lastStatus !== "ok");
           const checked = lastChecked(s);
+          const hiddenIn = daysUntilHidden(s.scheme.lastVerifiedAt, now);
+          // Hosts that failed for the same reason share one "what to do" line.
+          const advice = new Map<string, typeof problems>();
+          for (const x of problems) {
+            const key = sourceAdvice({ status: x.lastStatus, error: x.lastError });
+            advice.set(key, [...(advice.get(key) ?? []), x]);
+          }
           return (
-            <li key={s.scheme.id} className="flex flex-col gap-2.5 rounded-xl border border-line bg-surface px-4 py-3.5 text-sm leading-5">
-              <div className="flex items-start justify-between gap-3">
-                <Link href={`/admin/schemes/${s.scheme.id}`} className="font-semibold text-navy hover:text-ink">
-                  {s.scheme.trackerId && <span className="mr-2 font-mono text-slate">{s.scheme.trackerId}</span>}
-                  {s.scheme.name}
-                </Link>
-                <span className={`shrink-0 rounded-md px-2 py-0.5 text-xs font-semibold ${HEALTH[h].tone}`}>{HEALTH[h].label}</span>
+            <li key={s.scheme.id} className="flex flex-col rounded-xl border border-line bg-surface text-sm leading-5">
+              <div className="flex flex-col gap-3 px-4 pt-3.5 pb-3">
+                <div className="flex items-start justify-between gap-3">
+                  <Link href={`/admin/schemes/${s.scheme.id}`} className="min-w-0 font-semibold text-navy hover:text-ink">
+                    {s.scheme.trackerId && <span className="mr-2 font-mono text-slate">{s.scheme.trackerId}</span>}
+                    {s.scheme.name}
+                  </Link>
+                  <span className={`shrink-0 rounded-md px-2 py-0.5 text-xs font-semibold ${HEALTH[h].tone}`}>{HEALTH[h].label}</span>
+                </div>
+                <dl className="grid grid-cols-2 gap-x-4 gap-y-2.5 rounded-lg bg-ground px-3 py-2.5 text-[13px] leading-[18px] sm:grid-cols-4">
+                  <div>
+                    <dt className="text-slate">Checked</dt>
+                    <dd className="font-medium">{checked ? when(checked) : "never"}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-slate">Last verified</dt>
+                    <dd className="font-medium">{s.scheme.lastVerifiedAt ? when(s.scheme.lastVerifiedAt) : "never"}</dd>
+                    {s.scheme.lastVerifiedAt && <dd className="text-xs text-slate">{daysAgo(s.scheme.lastVerifiedAt, now)}</dd>}
+                  </div>
+                  <div>
+                    <dt className="text-slate">Pages read</dt>
+                    <dd className="font-medium tabular-nums">
+                      {read} of {s.sources.length}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-slate">Quotes found</dt>
+                    <dd className="font-medium tabular-nums">
+                      {found} of {s.rules.length}
+                    </dd>
+                  </div>
+                </dl>
+                {missing.length > 0 && (
+                  <ul className="text-[13px] text-warn">
+                    {missing.map((r) => (
+                      <li key={r.id}>
+                        {fieldLabel(r.field)}: quote gone since {when(r.quoteMissingSince!)}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {advice.size > 0 && (
+                  <div className="flex flex-col gap-2 rounded-lg bg-info-tint px-3 py-2.5 text-[13px] leading-[18px]">
+                    {[...advice].map(([what, xs]) => (
+                      <div key={what} className="flex flex-col gap-0.5">
+                        <p className="break-words text-slate">
+                          {xs.map((x, i) => (
+                            <span key={x.id}>
+                              {i > 0 && ", "}
+                              <a href={x.url} target="_blank" rel="noopener noreferrer" className="font-medium text-ink underline">
+                                {new URL(x.url).hostname}
+                              </a>
+                              : {x.lastError}
+                            </span>
+                          ))}
+                        </p>
+                        <p>
+                          <b className="font-semibold">What to do:</b> {what}
+                        </p>
+                      </div>
+                    ))}
+                    {hiddenIn !== null && (
+                      <p className="text-slate">
+                        Until a page is read again this scheme isn’t re-verified on its own.{" "}
+                        {hiddenIn > 0 ? `Students stop seeing it in ${hiddenIn} day${hiddenIn === 1 ? "" : "s"}.` : "Students no longer see it."}
+                      </p>
+                    )}
+                  </div>
+                )}
               </div>
-              <dl className="grid grid-cols-2 gap-2 text-[13px] sm:grid-cols-4">
-                <div>
-                  <dt className="text-slate">Checked</dt>
-                  <dd>{checked ? when(checked) : "never"}</dd>
-                </div>
-                <div>
-                  <dt className="text-slate">Pages read</dt>
-                  <dd className="font-mono">
-                    {read} / {s.sources.length}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-slate">Quotes found</dt>
-                  <dd className="font-mono">
-                    {found} / {s.rules.length}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-slate">Verified</dt>
-                  <dd>{daysAgo(s.scheme.lastVerifiedAt, now)}</dd>
-                </div>
-              </dl>
-              {missing.length > 0 && (
-                <ul className="text-[13px] text-warn">
-                  {missing.map((r) => (
-                    <li key={r.id}>
-                      {fieldLabel(r.field)}: quote gone since {when(r.quoteMissingSince!)}
-                    </li>
-                  ))}
-                </ul>
-              )}
-              {problems.length > 0 && (
-                <ul className="text-[13px] text-slate">
-                  {problems.map((x) => (
-                    <li key={x.id} className="break-all">
-                      <a href={x.url} target="_blank" rel="noopener noreferrer" className="underline">
-                        {new URL(x.url).hostname}
-                      </a>
-                      : {x.lastError}
-                    </li>
-                  ))}
-                </ul>
-              )}
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-[13px] text-slate">Deadline {formatDate(s.scheme.deadline)}</span>
+              <div className="mt-auto flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-line-soft px-4 py-2.5">
+                <p className="text-[13px] text-slate">
+                  Deadline <span className="font-medium text-ink">{s.scheme.deadline ? formatDate(s.scheme.deadline) : "not set"}</span>
+                </p>
                 <CheckNowButton schemeId={s.scheme.id} label="Check now" />
               </div>
             </li>
